@@ -705,16 +705,27 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
   }
   const autograph=document.getElementById('autograph');
   const pen=autograph.getContext('2d');
-  let previousProgress=-1;
+  let previousProgress=-1,finishedName=null;
   function writeName(time) {
     const progress=reduced?1:ease(time/1.75);
     const gleam=reduced?0:clamp((time%7-2)/1.6);
     if(previousProgress===progress && (gleam===0||gleam===1))return;
     previousProgress=progress;
     pen.clearRect(0,0,640,280);
-    pen.shadowColor='#faac4666';
-    pen.shadowBlur=6;
-    signature(pen,320,143,628,progress);
+    if(finishedName){
+      pen.drawImage(finishedName,0,0);
+    }else{
+      pen.save();
+      pen.shadowColor='#faac4666';
+      pen.shadowBlur=6;
+      signature(pen,320,143,628,progress);
+      pen.restore();
+      if(progress===1){
+        const [snapshot,copy]=layer(640,280,1);
+        copy.drawImage(autograph,0,0);
+        finishedName=snapshot;
+      }
+    }
     if(gleam>0&&gleam<1){
       const x=240+gleam*342;
       const y=205-gleam*70-11*sin(gleam*TAU);
@@ -892,7 +903,11 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
   // Rotate the 3D point cloud around the trunk and sort by camera depth.
   // A fixed bucket per depth range avoids sorting several thousand points each frame.
   const depth=Array.from({length:110},()=>[]);
-  function tree(c,S,t,growth,zoom,fast=false) {
+  function tree(...args){
+    const drawing=treePass(...args);
+    while(!drawing.next().done){}
+  }
+  function* treePass(c,S,t,growth,zoom,fast=false,sliced=false) {
     const {rotation,spread}=S;
 
     const cs=cos(rotation+spread*.72),sn=sin(rotation+spread*.72);
@@ -932,9 +947,11 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
       depth[max(0,min(109,floor(55+z*.26)))].push(p);
     }
     garland(c,t,S,false,growth,base,unit,fast);
+    let batch=0;
     for(let j=0;j<depth.length;j++){
       const bin=depth[j];
       for(let i=0;i<bin.length;i++){
+        if(sliced&&++batch>330){batch=1;yield}
         const p=bin[i],{X:x,Y:y,U:u,seed:h}=p,r=p.size*u*fade;
         if(spread>0){
           const size=scatter*u*(.85+1.4*h);
@@ -1020,7 +1037,7 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
     activated:[-12,-12,-12,-12],rabbitAction:0,carousel:0,spin:-12,ripples:[],
     lastTap:null,effectSnow:-10,flowers:-10,unboxed:-10,finalePlayed:false,quality:1,swingUntil:0
   };
-  let viewport,resizePending=true,still=null;
+  let viewport,resizePending=true,still=null,preparing=null;
   // The background never needs the full resolution of the foreground detail.
   const createView=(width,height,dpr)=>{
     const scale=min(width/390,height/704);
@@ -1069,7 +1086,7 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
     return {scale,dx,dy,W,H,background};
   };
   function sizeMotion(w,h){
-    const ratio=min(devicePixelRatio||1,2*sqrt(S.quality),sqrt(1400000*S.quality/(w*h)));
+    const ratio=min(devicePixelRatio||1,1.8*sqrt(S.quality),sqrt(1050000*S.quality/(w*h)));
     const width=Math.round(w*ratio),height=Math.round(h*ratio);
     if(motion.width!==width||motion.height!==height){
       motion.width=width;motion.height=height;
@@ -1080,7 +1097,7 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
     if(!w||!h)return;
     const pr=min(3,devicePixelRatio||1,sqrt(4000000/(w*h)));
     screen.width=Math.round(w*pr);screen.height=Math.round(h*pr);
-    sizeMotion(w,h);still=null;
+    sizeMotion(w,h);still=preparing=null;
     if(viewport)viewport.background.width=1;
     viewport=createView(w,h,pr);resizePending=false;
     ctx.imageSmoothingEnabled=true;
@@ -1099,7 +1116,7 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
   }
   function atmosphere(c,t,V){
     c.save();
-    for(let i=0;i<210*S.quality;i++){
+    for(let i=0;i<122*S.quality;i++){
       const [a,b,f,s]=stars[i], x=a*V.W/390-V.dx+sin(t*.46+s)*11,
         y=(b*V.H/690+t*(3+f*14))%V.H-V.dy, r=.44+f*1.48;
       c.globalAlpha=(.57+.33*sin(t*1.72+s))*(i%4?.82:.58);
@@ -1119,7 +1136,7 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
   }
   function halo(c,t,stage,part) {
     c.save();c.globalCompositeOperation='lighter';
-    for(let i=0;i<490;i++){
+    for(let i=0;i<490;i+=2){
       const [a,b,r,s]=stars[i%330], f=i/490,angle=f*PI*5+t*.24;
       if((cos(angle)>0)!==part)continue;
       const rad=18+156*f, x=195+rad*sin(angle)+(a-195)*.14*f, y=192+f*285+cos(angle)*rad*.16+(b-345)*.05;
@@ -1392,29 +1409,40 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
   function paintFrame(){
     const rest=S.step==='tree'&&S.zoom===1&&S.rotation===S.turn&&
       S.spread===0&&S.t>=S.swingUntil;
-    if(!rest){
+    const intro=S.step==='wrapped'||S.step==='unwrapping';
+    if(!rest&&!intro){
       still=null;
       render(ink,viewport);
       return;
     }
+    if(intro&&warmed<24){render(ink,viewport);return}
     const t=reduced?1:S.t;
     // Hold the last settled projection in the high-resolution lower canvas.
     // The upper canvas handles only moving ornaments and light until the next turn.
     if(!still||still.face!==S.scene){
-      setStage(ctx,viewport);
-      const {dx,dy,W,H,background}=viewport;
-      ctx.drawImage(background,-dx,-dy,W,H);
-      drawSurroundings(ctx,t,1);
-      S.hits.length=0;
-      tree(ctx,S,reduced?1:S.treeTime,1,1);
+      if(!preparing){
+        setStage(ctx,viewport);
+        const {dx,dy,W,H,background}=viewport;
+        ctx.drawImage(background,-dx,-dy,W,H);
+        drawSurroundings(ctx,t,1);
+        const projection={...S,hits:[]};
+        if(intro)S.treeTime=2.8;
+        preparing={projection,pass:treePass(ctx,projection,reduced?1:S.treeTime,1,1,false,intro)};
+      }
+      if(intro&&!preparing.pass.next().done){render(ink,viewport);return}
+      if(!intro)while(!preparing.pass.next().done){}
+      S.top=preparing.projection.top;
+      const hits=preparing.projection.hits;
+      preparing=null;
       const lights=[];
       for(const p of cloud){
         if(p.kind==='lamp'&&p.Z>0&&p.seed>.53){
           lights.push({x:p.X,y:p.Y,r:p.size*p.U,phase:p.seed*28});
         }
       }
-      still={face:S.scene,hits:S.hits.slice(),lights};
+      still={face:S.scene,hits,lights};
     }
+    if(intro){render(ink,viewport);return}
     ink.setTransform(1,0,0,1,0,0);
     ink.clearRect(0,0,motion.width,motion.height);
     setStage(ink,viewport);
@@ -1448,7 +1476,18 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
     const lid=opening?ease(elapsed/.58)*(1-ease((elapsed-1.48)/.75)):0;
     setStage(c,view);
     c.drawImage(view.background,-view.dx,-view.dy,view.W,view.H);
-    if(grow>0)drawSurroundings(c,t,grow);
+    if(grow>0&&!opening)drawSurroundings(c,t,grow);
+    if(opening&&still&&grow>0){
+      // The high-resolution tree is already below the moving layer.
+      // A soft band of light reveals it from the gift upwards.
+      const edge=610-grow*590;
+      c.save();
+      c.globalCompositeOperation='destination-out';
+      c.fillStyle=grad(c,edge-48,96,'#0000','#000');
+      c.fillRect(-view.dx,-view.dy,view.W,view.H);
+      c.restore();
+      shine(c,195,edge,88*sin(PI*grow));
+    }
     atmosphere(c,t,view);
     if(scene.heart>0){
       c.fillStyle='rgba(2,6,21,'+(.74*scene.heart)+')';
@@ -1462,7 +1501,7 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
       halo(c,t,before,false);c.restore();
     }
     if(grow>.001){
-      tree(c,scene,reduced?1:scene.treeTime,grow,scene.zoom,!wallpaper);
+      if(!opening)tree(c,scene,reduced?1:scene.treeTime,grow,scene.zoom,!wallpaper);
       const opacity=ease((grow-.69)/.31)*(1-ease(scene.spread*2.1));
       if(opacity>.001)ornaments(c,scene,t,opacity);
       if(opacity>.001&&!opening)sceneBase(c,scene,t,opacity);
@@ -1477,7 +1516,7 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
     if(before>0)halo(c,t,before,true);
     if(opening&&elapsed>.33&&elapsed<2.68){
       c.save();c.globalCompositeOperation='lighter';
-      for(let i=0;i<210*scene.quality;i++){
+      for(let i=0;i<102*scene.quality;i++){
         const [x,y,r,s]=stars[i],f=(elapsed-.33)*.78-r*.45-y/1580;
         if(f<=0||f>=1)continue;
         const q=f*13+s,radius=(.21+x/390)*sin(f*PI)*137;
@@ -1623,6 +1662,7 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
   }
   function unwrap(){
     if(S.step==='unwrapping')return;
+    if(S.step!=='wrapped')still=preparing=null;
     S.step='unwrapping';S.start=S.t;S.flash=0;S.target=1;S.zoom=1;
     S.rotation=0;S.turn=0;S.scene=0;S.fire=-10;S.celebration=-10;S.finale=-30;
     S.heart=0;S.spread=0;S.treeTime=0;S.swingUntil=0;
@@ -1814,13 +1854,16 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
     const stopped=letter.open||keepsake.open||save.disabled;
     if(stopped&&!resizePending)return;
     const elapsed=ms-last;
-    if(!resizePending&&elapsed<(reduced&&!S.burst.length&&!points.size?48:15))return;
+    if(!resizePending&&elapsed<(reduced&&!S.burst.length&&!points.size?48:7.6))return;
     if(resizePending)resize();
     else if(viewport&&!stopped)adaptMotion(elapsed);
     if(!viewport)return;
     const dt=stopped?0:max(0,min(.12,elapsed/1000));last=ms;
     S.t+=dt;writeName(S.t);
-    if(S.step==='wrapped'||S.step==='unwrapping')prepareTwig();
+    if(S.step==='wrapped'||S.step==='unwrapping'){
+      prepareTwig();
+      if(S.step==='unwrapping')prepareTwig();
+    }
     if(!points.size&&S.step==='tree'){
       S.rotation=lerp(S.rotation,S.turn,1-exp(-dt*10));
       if(abs(S.turn-S.rotation)<.004)S.rotation=S.turn;
@@ -1842,11 +1885,11 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
     }
     if(S.step==='unwrapping'){
       const time=S.t-S.start;
-      if(time>.38&&S.fire<0){S.fire=S.t;S.fireCount=4;burst(195,340,119,true);S.flash=.75}
+      if(time>.38&&S.fire<0){S.fire=S.t;S.fireCount=4;burst(195,340,58,true);S.flash=.75}
       if(time>2.85)showTree();
     }
     // Keep the garland at its last angle when a gesture resumes after a long pause.
-    if(!still)S.treeTime+=dt;
+    if(!still&&!preparing)S.treeTime+=dt;
     paintFrame();
   }
   screen.style.cursor='pointer';
