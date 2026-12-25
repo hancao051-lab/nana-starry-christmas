@@ -14,7 +14,9 @@
 html,body{height:100%;width:100%;margin:0;overflow:hidden;background:#070e21;color:var(--ivory);overscroll-behavior:none}
 body{font-family:"PingFang SC","Microsoft YaHei",sans-serif;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
 main{position:relative;width:100%;height:100%;height:100dvh;isolation:isolate}
-#night{display:block;position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+#night,#motion{display:block;position:absolute;inset:0;width:100%;height:100%}
+#night{touch-action:none;cursor:grab}
+#motion{pointer-events:none}
 #night:active{cursor:grabbing}
 #topline{
   position:absolute;
@@ -36,7 +38,8 @@ main{position:relative;width:100%;height:100%;height:100dvh;isolation:isolate}
 #seals i{height:8px;width:8px;transform:rotate(45deg);border:1px solid #ebd7ac88;transition:background .3s}
 #seals i.current{border-color:#ffe9b8;outline:1px solid #ffe9b873;outline-offset:2px}
 #seals i.lit{background:#ffe09c;border-color:#ffefc4;box-shadow:0 0 10px #ffc576b3}
-#corner.speaking #chapter{opacity:0;pointer-events:none}
+#corner.speaking #chapter{opacity:0;pointer-events:none;transition-duration:.12s}
+#corner:not(.speaking) #chapter{transition-delay:.16s}
 [hidden]{display:none!important}
 button{font:inherit;cursor:pointer;padding:0;display:inline-flex;align-items:center;justify-content:center;color:inherit;background:transparent;border:none;touch-action:manipulation}
 button:focus-visible{outline:2px solid #fff4cd;outline-offset:5px}
@@ -47,9 +50,8 @@ svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.45;strok
   line-height:1.5;font-size:clamp(13px,3.6vw,15px);letter-spacing:.02em;
   color:#fff1d3;padding:8px 11px;background:linear-gradient(120deg,#193358e3,#101c38dd);
   border:1px solid #edcd904d;border-radius:14px;box-shadow:0 5px 20px #02081429;
-  backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
   overflow-wrap:anywhere;text-wrap:balance;
-  transition:opacity .35s,transform .35s;
+  transition:opacity .18s,transform .22s;
 }
 #corner.speaking #message{opacity:1;transform:translateY(-50%)}
 #footer{text-align:center;position:absolute;bottom:max(4.8%,calc(env(safe-area-inset-bottom) + 16px));left:0;right:0;pointer-events:none;transition:opacity .5s}
@@ -63,7 +65,7 @@ svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.45;strok
 @keyframes gloss{0%,60%{transform:translateX(-110%)}90%,100%{transform:translateX(110%)}}
 .action:hover{transform:translateY(-2px)}
 .action:active{transform:scale(.96)}
-.minor{width:48px;height:48px;background:#0b1631a8;backdrop-filter:blur(5px);border-radius:50%;border:1px solid #f1d1918f}
+.minor{width:48px;height:48px;background:#0b1631cb;border-radius:50%;border:1px solid #f1d1918f}
 .minor:hover{background:#28354b}
 #hint{margin:14px 0 0;font-size:clamp(13px,3.45vw,15px);letter-spacing:.075em;color:#f3dfbf;text-shadow:0 2px 7px #071026}
 @media(max-width:355px){.actions{gap:8px}.action{min-width:154px}}
@@ -93,6 +95,7 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
 <main>
   <h1 hidden>娜娜专属 · 星河圣诞</h1>
   <canvas id="night" role="img" aria-label="娜娜专属，星光下有一只系着金色丝带的礼盒"></canvas>
+  <canvas id="motion" aria-hidden="true"></canvas>
   <header id="topline">
     <div id="corner">
       <button id="chapter" type="button" hidden>
@@ -777,10 +780,18 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
     }
   }
   const twigAtlas=new Map();
+  // Prepare one small texture per frame, instead of drawing every needle as the box opens.
+  let warmed=0;
+  function prepareTwig(){
+    if(warmed>=24)return;
+    getTwig(floor(warmed/4),warmed%4);
+    warmed++;
+  }
   function getTwig(n,palette) {
+    n%=6;
     const key=n+palette*16;
     if(!twigAtlas.has(key)){
-      const [img,p]=layer(72,48,4);
+      const [img,p]=layer(72,48,3.5);
       sprig(p,n,palette);
       twigAtlas.set(key,img);
     }
@@ -789,10 +800,10 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
   const cloud=[];
   function buildTree(){
     const rnd=rng(122504);
-    function point(kind,r,theta,y,size,tone=0) {
+    function point(kind,r,theta,y,size,tone=0,reach=1) {
       const seed=rnd(), a=TAU*rnd(), rr=sqrt(rnd());
       const heartRadius=.87+rnd()*.2;
-      cloud.push({kind,x:r*sin(theta),z:r*cos(theta),y,size,tone,seed,
+      cloud.push({kind,x:r*sin(theta),z:r*cos(theta),y,size,tone,seed,reach,
         palette:quarter(theta),sx:275*cos(a)*rr,sy:240*sin(a)*rr,sz:390*(rnd()-.5),
         hx:151*sin(a)**3*heartRadius,
         hy:-9.1*heartRadius*(13*cos(a)-5*cos(2*a)-2*cos(3*a)-cos(4*a))-14,
@@ -806,7 +817,7 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
         for(let k=0;k<steps;k++){
           const t=.1+.9*k/(steps-1),a=theta+(rnd()-.5)/count*4.8;
           const y=height+t*t*(19+q*23)-11*max(0,t-.8)*3+rnd()*11;
-          point('sprig',radius*t,a,y,(.61+q*.32)*(.85+rnd()*.3),floor(rnd()*12));
+          point('sprig',radius*t,a,y,(.61+q*.32)*(.85+rnd()*.3),floor(rnd()*12),t);
         }
         if(rnd()>.24)point('lamp',radius*1.055,theta,height+14+q*16,rnd()*1.06+.7,i%3===0?3:0);
       }
@@ -823,7 +834,7 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
     }
     for(let i=0;i<620;i++){
       const t=i/620,a=t*TAU*3.36+.3,r=13+161*t,y=-176+346*t;
-      point('thread',r,a,y,1.32);
+      point('thread',r,a,y,1.32,0,i%2);
       if(i%6===0)point('lamp',r,a,y,1.1+rnd()*1.55,0);
       const s=4+rnd()**3*23;
       point('dust',r+s*(rnd()-.48),a+.18*(rnd()-.5),y+(rnd()-.5)*s,.4+rnd()**2.4*1.7,i%4);
@@ -835,23 +846,26 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
   }
   buildTree();
   // Project both sides of the dust ribbon separately, so it really winds around the branches.
-  function garland(c,t,S,front,growth,base,unit) {
+  const flecks=Float32Array.from({length:3*561*3},rng(7981));
+  function garland(c,t,S,front,growth,base,unit,fast) {
     if(growth<.04||S.spread>.999)return;
-    const rnd=rng(7981),theta=S.rotation+t*.105;
+    const theta=S.rotation+t*.105;
     c.save(); c.globalCompositeOperation='lighter';
     const vis=(1-S.spread)**1.5*(front?.84:.36)*growth;
     const col=S.scene===1?'#cbe3ff':'#ffcd81';
-    for(let k=0;k<3;k++) {
+    const stride=fast?3:1;
+    for(let k=0;k<(fast?2:3);k++) {
       const strand=new Path2D();let last=false;
-      for(let j=0;j<=560;j++){
+      for(let j=0;j<=560;j+=stride){
         const f=j/560,m=1-f;
         const a=theta+.54+f*TAU*(2.28)+sin(f*15+t*.62)*.098;
         const r=(15+f*(165)+sin(f*PI)*23)*(k===2?1.029:1);
         const z=r*cos(a),u=unit*1050/(1050-z);
         const x=195+r*sin(a)*u;
         const y=base+(-171+f*331+z*.092+k*(1.8+sin(f*19+t*.7)*3.1))*u;
-        const rr=rnd(),h=rnd(),p=rnd();
         if((z>0)!==front||m>growth){last=false;continue}
+        const idx=(k*561+j)*3;
+        const rr=flecks[idx],h=flecks[idx+1],p=flecks[idx+2];
         if(last)strand.lineTo(x,y);else strand.moveTo(x,y);last=true;
         if(k===0&&j%6===0){
           c.globalAlpha=.22*vis;
@@ -878,7 +892,7 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
   // Rotate the 3D point cloud around the trunk and sort by camera depth.
   // A fixed bucket per depth range avoids sorting several thousand points each frame.
   const depth=Array.from({length:110},()=>[]);
-  function tree(c,S,t,growth,zoom) {
+  function tree(c,S,t,growth,zoom,fast=false) {
     const {rotation,spread}=S;
 
     const cs=cos(rotation+spread*.72),sn=sin(rotation+spread*.72);
@@ -891,9 +905,20 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
     const dots=['#ffffde','#f79743','#ffd995','#fff7ce'];
     for(const bucket of depth)bucket.length=0;
     for(const p of cloud){
+      // Cull internal foliage in motion, keeping the whole silhouette and the same
+      // ornament positions. Every point is available again for the heart.
+      if(fast&&spread<.04){
+        if(p.kind==='sprig'&&p.reach<.54&&p.seed>.28)continue;
+        if((p.kind==='dust'&&p.seed>.42)||(p.kind==='thread'&&!p.reach))continue;
+      }
+      if(fast&&spread>.48&&p.seed>.54+.46*S.quality&&p.seed<.92)continue;
       const f=spread*(1-.18*p.seed),xx=p.x+(p.sx-p.x)*f,zz=p.z+(p.sz-p.z)*f;
       const x=lerp(xx*cs+zz*sn,(p.hx*heartCos+p.hz*heartSin)*pulse,S.heart);
       const z=lerp(zz*cs-xx*sn,p.hz*heartCos-p.hx*heartSin,S.heart);
+      if(fast&&spread<.04&&z<0){
+        if(p.kind==='sprig'&&p.reach<.92&&p.seed>.16)continue;
+        if(p.kind==='dust'||p.kind==='thread'||p.kind==='lamp')continue;
+      }
       const y=lerp(lerp(p.y,p.sy,f),p.hy*pulse,S.heart);
       const u=unit*1050/(1050-z);
       p.U=u;p.X=195+x*u;p.Y=base+(y+z*ys)*u;
@@ -906,7 +931,7 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
       }
       depth[max(0,min(109,floor(55+z*.26)))].push(p);
     }
-    garland(c,t,S,false,growth,base,unit);
+    garland(c,t,S,false,growth,base,unit,fast);
     for(let j=0;j<depth.length;j++){
       const bin=depth[j];
       for(let i=0;i<bin.length;i++){
@@ -945,14 +970,14 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
         }else if(p.kind==='lamp'){
           const wave=clamp(1-abs(y-525+430*(S.t-S.finale))*.016);
           const blink=.78+.22*sin(t*2.65+h*30)+wave;
-          const glow=r*blink*9*(S.flash*.57+1);
+          const glow=r*blink*9*(fast?S.flash*.57+1:1);
           shine(c,x,y,glow,p.tone);
           ellipse(c,x,y,r*blink*.82,r*blink*.82,'#fffbe5');
           if(h>.7)sparkle(c,x,y,r*2.7*blink,'#fffcdb',1.32);
         }else if(p.kind==='thread'){
           if(spread>.2)continue;
           c.fillStyle='#fff3bf';
-          c.fillRect(x-r/2,y-r/2,r*1.54,r);
+          c.fillRect(x-r/2,y-r/2,r*(fast?2.3:1.54),r);
         }else{
           const size=r*(.95+.32*sin(h*61+t*2.63))*(1+S.flash*.46);
           c.fillStyle=dots[p.tone];c.fillRect(x,y,size,size);
@@ -960,7 +985,7 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
         }
       }
     }
-    garland(c,t,S,true,growth,base,unit);
+    garland(c,t,S,true,growth,base,unit,fast);
     const top=base-179*unit;
     S.top=top;
     if(growth>.73&&spread<.94){
@@ -977,6 +1002,7 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
   // Coordinates are measured in a 390 × 680 portrait stage. Extra space extends the sky.
   const byId=id=>document.getElementById(id);
   const screen=byId('night'),ctx=screen.getContext('2d',{alpha:false});
+  const motion=byId('motion'),ink=motion.getContext('2d');
   const foot=byId('footer'),primary=byId('primary'), replay=byId('replay'),save=byId('save');
   const letter=byId('letter'), keepsake=byId('keepsake'), message=byId('message');
   const chapter=byId('chapter'), corner=byId('corner'), hint=byId('hint');
@@ -989,16 +1015,17 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
   const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
   const state={
     t:0,rotation:0,turn:0,spread:0,flash:0,jump:-8,top:147,zoom:1,target:1,
-    step:'wrapped',start:-10,fire:-10,fireCount:0,celebration:-10,burst:[],trail:[],
+    step:'wrapped',start:-10,fire:-10,fireCount:0,celebration:-10,burst:[],trail:[],treeTime:0,
     scene:0,hits:[],found:new Set(),heart:0,finale:-30,lit:false,
     activated:[-12,-12,-12,-12],rabbitAction:0,carousel:0,spin:-12,ripples:[],
-    lastTap:null,effectSnow:-10,flowers:-10,unboxed:-10,finalePlayed:false,quality:1
+    lastTap:null,effectSnow:-10,flowers:-10,unboxed:-10,finalePlayed:false,quality:1,swingUntil:0
   };
-  let viewport, resizePending=true;
+  let viewport,resizePending=true,still=null;
+  // The background never needs the full resolution of the foreground detail.
   const createView=(width,height,dpr)=>{
     const scale=min(width/390,height/704);
     const W=width/scale,H=height/scale,dx=(W-390)*.5,dy=(H-680)*.5;
-    const [background,p]=layer(W,H,min(3,dpr*scale));
+    const [background,p]=layer(W,H,min(dpr*scale,dpr===1?3:2));
     const rand=rng(25122);
     p.fillStyle=grad(p,0,H,'#060d21','#0b1632','#182345','#111a33','#060c1d');
     p.fillRect(0,0,W,H);
@@ -1041,11 +1068,19 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
     p.globalAlpha=1;
     return {scale,dx,dy,W,H,background};
   };
+  function sizeMotion(w,h){
+    const ratio=min(devicePixelRatio||1,2*sqrt(S.quality),sqrt(1400000*S.quality/(w*h)));
+    const width=Math.round(w*ratio),height=Math.round(h*ratio);
+    if(motion.width!==width||motion.height!==height){
+      motion.width=width;motion.height=height;
+    }
+  }
   function resize(){
     const rect=screen.getBoundingClientRect(), w=rect.width,h=rect.height;
     if(!w||!h)return;
     const pr=min(3,devicePixelRatio||1,sqrt(4000000/(w*h)));
     screen.width=Math.round(w*pr);screen.height=Math.round(h*pr);
+    sizeMotion(w,h);still=null;
     if(viewport)viewport.background.width=1;
     viewport=createView(w,h,pr);resizePending=false;
     ctx.imageSmoothingEnabled=true;
@@ -1204,7 +1239,7 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
       c.save();
       c.globalAlpha=intensity;
       c.translate(19*parallax,0);
-      stamp(c,'sky'+i,690,680,p=>sceneBackdrop(p,i),-150,0,690,680,i===0?1:1.5);
+      stamp(c,'sky'+i,690,680,p=>sceneBackdrop(p,i),-150,0,690,680,i===0?1:1.25);
       c.restore();
     }
   }
@@ -1334,7 +1369,7 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
     if(winter>.01||snowAge<4||garden<3){
       const gust=snowAge<4?sin(snowAge*PI/4):0;
       const petals=garden<3;
-      const count=petals?45:floor(92*winter+200*gust);
+      const count=floor((petals?45:92*winter+200*gust)*scene.quality);
       for(let i=0;i<count;i++){
         const [x,y,f,angle]=stars[i];
         const a=angle+t*.73;
@@ -1350,6 +1385,59 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
     }
     c.restore();
   }
+  function setStage(c,view){
+    const x=c.canvas.width/view.W,y=c.canvas.height/view.H;
+    c.setTransform(x,0,0,y,x*view.dx,y*view.dy);
+  }
+  function paintFrame(){
+    const rest=S.step==='tree'&&S.zoom===1&&S.rotation===S.turn&&
+      S.spread===0&&S.t>=S.swingUntil;
+    if(!rest){
+      still=null;
+      render(ink,viewport);
+      return;
+    }
+    const t=reduced?1:S.t;
+    // Hold the last settled projection in the high-resolution lower canvas.
+    // The upper canvas handles only moving ornaments and light until the next turn.
+    if(!still||still.face!==S.scene){
+      setStage(ctx,viewport);
+      const {dx,dy,W,H,background}=viewport;
+      ctx.drawImage(background,-dx,-dy,W,H);
+      drawSurroundings(ctx,t,1);
+      S.hits.length=0;
+      tree(ctx,S,reduced?1:S.treeTime,1,1);
+      const lights=[];
+      for(const p of cloud){
+        if(p.kind==='lamp'&&p.Z>0&&p.seed>.53){
+          lights.push({x:p.X,y:p.Y,r:p.size*p.U,phase:p.seed*28});
+        }
+      }
+      still={face:S.scene,hits:S.hits.slice(),lights};
+    }
+    ink.setTransform(1,0,0,1,0,0);
+    ink.clearRect(0,0,motion.width,motion.height);
+    setStage(ink,viewport);
+    S.hits.length=0;
+    S.hits.push(...still.hits);
+    atmosphere(ink,t,viewport);
+    ink.save();
+    ink.globalCompositeOperation='lighter';
+    for(const {x,y,r,phase} of still.lights){
+      const intensity=.5+.5*sin(t*2.5+phase);
+      ink.globalAlpha=min(1,.62*intensity**3+S.flash*.52);
+      if(ink.globalAlpha<.035)continue;
+      shine(ink,x,y,r*12);
+      if(intensity>.92)sparkle(ink,x,y,r*2.1,'#fffce0',1.35);
+    }
+    ink.globalAlpha=.34+.16*sin(t*2.7);
+    shine(ink,195,S.top,74);
+    ink.restore();
+    ornaments(ink,S,t,1);
+    sceneBase(ink,S,t,1);
+    seasonalEffects(ink,t,S,1);
+    effects(ink,S);
+  }
   function render(c,view,wallpaper=false){
     const scene=wallpaper?{...S,spread:0,heart:0,flash:0,zoom:1,hits:[],jump:-9,unboxed:-10}:S;
     scene.hits.length=0;
@@ -1358,8 +1446,7 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
     const before=waiting?1:opening?1-ease((elapsed-.56)/1.85):0;
     const grow=waiting?0:opening?ease((elapsed-.6)/2.11):1;
     const lid=opening?ease(elapsed/.58)*(1-ease((elapsed-1.48)/.75)):0;
-    const k=c.canvas.width/view.W;
-    c.setTransform(k,0,0,k,k*view.dx,k*view.dy);
+    setStage(c,view);
     c.drawImage(view.background,-view.dx,-view.dy,view.W,view.H);
     if(grow>0)drawSurroundings(c,t,grow);
     atmosphere(c,t,view);
@@ -1375,7 +1462,7 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
       halo(c,t,before,false);c.restore();
     }
     if(grow>.001){
-      tree(c,scene,t,grow,scene.zoom);
+      tree(c,scene,reduced?1:scene.treeTime,grow,scene.zoom,!wallpaper);
       const opacity=ease((grow-.69)/.31)*(1-ease(scene.spread*2.1));
       if(opacity>.001)ornaments(c,scene,t,opacity);
       if(opacity>.001&&!opening)sceneBase(c,scene,t,opacity);
@@ -1390,7 +1477,7 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
     if(before>0)halo(c,t,before,true);
     if(opening&&elapsed>.33&&elapsed<2.68){
       c.save();c.globalCompositeOperation='lighter';
-      for(let i=0;i<330;i++){
+      for(let i=0;i<210*scene.quality;i++){
         const [x,y,r,s]=stars[i],f=(elapsed-.33)*.78-r*.45-y/1580;
         if(f<=0||f>=1)continue;
         const q=f*13+s,radius=(.21+x/390)*sin(f*PI)*137;
@@ -1479,7 +1566,7 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
   }
   function burst(x,y,n=48,fast=false) {
     const colors=['#ffe3a0','#fff9dc','#eeaa54','#ffdfa6'];
-    for(let i=0;i<(reduced?10:n);i++){
+    for(let i=0;i<(reduced?10:n*state.quality);i++){
       const a=Math.random()*TAU,l=(fast?60:22)+(fast?135:86)*Math.random(),life=.52+Math.random()*.98;
       state.burst.push({x,y,vx:l*cos(a),vy:l*sin(a)-34,start:state.t,life,size:.67+Math.random()**3*4,col:colors[i%colors.length]});
     }
@@ -1538,7 +1625,8 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
     if(S.step==='unwrapping')return;
     S.step='unwrapping';S.start=S.t;S.flash=0;S.target=1;S.zoom=1;
     S.rotation=0;S.turn=0;S.scene=0;S.fire=-10;S.celebration=-10;S.finale=-30;
-    S.heart=0;S.spread=0;S.burst.length=0;S.trail.length=0;S.ripples.length=0;
+    S.heart=0;S.spread=0;S.treeTime=0;S.swingUntil=0;
+    S.burst.length=0;S.trail.length=0;S.ripples.length=0;
     S.found.clear();S.finalePlayed=false;S.lit=false;S.lastTap=null;
     S.activated.fill(-12);S.effectSnow=S.flowers=S.jump=S.spin=S.unboxed=-12;
     chapter.hidden=true;corner.classList.remove('speaking');foot.classList.add('busy');
@@ -1638,7 +1726,7 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
         case 'village':S.lit=!S.lit;say(S.lit?'给你留一盏回家的灯':'晚安，明天见 ♡');burst(cx,cy,14);return;
         case 'carousel':S.spin=S.t;say('木马又转了一圈');burst(cx,cy,36);return;
         case 'butterfly':case 'petal':S.flowers=S.t;break;
-        case 'bow':hit.point.touched=S.t;break;
+        case 'bow':hit.point.touched=S.t;S.swingUntil=S.t+.92;break;
         case 'snow':S.effectSnow=S.t;break;
         case 'shower':S.activated[1]=S.t;break;
         case 'ball':S.ripples.push({x:cx,y:cy,start:S.t});break;
@@ -1684,7 +1772,7 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
     if(S.step!=='tree')return;
     if(points.size>1){if(pinch>0)S.target=min(1.32,max(.76,distance()/pinch));return}
     S.rotation+=(p.x-prev.x)*quarterTurn/155;
-    if(!reduced)S.trail.push({...p,start:S.t});
+    if(!reduced&&(!S.trail.length||S.trail[S.trail.length-1].start!==S.t))S.trail.push({...p,start:S.t});
   });
   function release(e){
     if(!points.has(e.pointerId))return;
@@ -1708,28 +1796,41 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
     if(e.key.toLowerCase()==='l')lightCharm(S.scene,195,288);
   });
   let last=0,slowFrames=0;
+  document.addEventListener('visibilitychange',()=>{
+    last=performance.now();slowFrames=0;
+  });
+  function adaptMotion(elapsed){
+    // Slow devices get a lighter animation surface. Never scale the finished
+    // tree, signature or wallpaper down, and avoid resizing on isolated hitches.
+    if(elapsed>450||S.t<.55||reduced)return;
+    slowFrames=max(0,min(9,slowFrames+(elapsed>27?1:-.5)));
+    if(slowFrames<9||S.quality<=.42)return;
+    S.quality=S.quality===1?.64:.42;
+    slowFrames=0;
+    sizeMotion(viewport.W*viewport.scale,viewport.H*viewport.scale);
+  }
   function frame(ms){
     requestAnimationFrame(frame);if(document.hidden)return;
     const stopped=letter.open||keepsake.open||save.disabled;
     if(stopped&&!resizePending)return;
     const elapsed=ms-last;
     if(!resizePending&&elapsed<(reduced&&!S.burst.length&&!points.size?48:15))return;
-    if(resizePending)resize();if(!viewport)return;
-    const dt=stopped?0:min(.085,elapsed/1000);last=ms;S.t+=dt;writeName(S.t);
-    if(!reduced&&elapsed<110){
-      slowFrames=max(0,min(75,slowFrames+(elapsed>26?2:-1)));
-      if(slowFrames>44)S.quality=.57;
-      if(slowFrames<6)S.quality=1;
-    }
+    if(resizePending)resize();
+    else if(viewport&&!stopped)adaptMotion(elapsed);
+    if(!viewport)return;
+    const dt=stopped?0:max(0,min(.12,elapsed/1000));last=ms;
+    S.t+=dt;writeName(S.t);
+    if(S.step==='wrapped'||S.step==='unwrapping')prepareTwig();
     if(!points.size&&S.step==='tree'){
-      const sway=reduced?0:.105*sin(S.t*.47);
-      S.rotation=lerp(S.rotation,S.turn+sway,1-exp(-dt*7.8));
+      S.rotation=lerp(S.rotation,S.turn,1-exp(-dt*10));
+      if(abs(S.turn-S.rotation)<.004)S.rotation=S.turn;
     }
     const face=quarter(-S.rotation);
     if(face!==S.scene&&S.step==='tree'){
       S.scene=face;clearTimeout(timer);corner.classList.remove('speaking');updateChapter();
     }
     S.zoom=lerp(S.zoom,S.target,1-exp(-dt*13));S.flash*=exp(-dt*2.5);
+    if(abs(S.zoom-S.target)<.002)S.zoom=S.target;
     if(!reduced||S.t-S.spin<2)S.carousel+=dt*(.75+3.5*exp(-1.25*(S.t-S.spin)));
     const sinceLetter=S.t-S.celebration, finale=S.t-S.finale, finaleActive=finale>=0&&finale<8.3;
     S.heart=finaleActive?ease((finale-1.8)/1.2)*(1-ease((finale-6.3)/.95)):0;
@@ -1744,7 +1845,9 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
       if(time>.38&&S.fire<0){S.fire=S.t;S.fireCount=4;burst(195,340,119,true);S.flash=.75}
       if(time>2.85)showTree();
     }
-    render(ctx,viewport);
+    // Keep the garland at its last angle when a gesture resumes after a long pause.
+    if(!still)S.treeTime+=dt;
+    paintFrame();
   }
   screen.style.cursor='pointer';
   frame(performance.now());
