@@ -1406,11 +1406,53 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
     const x=c.canvas.width/view.W,y=c.canvas.height/view.H;
     c.setTransform(x,0,0,y,x*view.dx,y*view.dy);
   }
+  // The tree stays on the lower canvas through the whole finale. Only the
+  // projected specks move, so returning to the tree costs no new branch pass.
+  const sparks=cloud.filter((_,i)=>i%3===0).map((p,i)=>{
+    const a=i*2.39996323,r=.88+p.seed*.22;
+    return {...p,hx:151*sin(a)**3*r,
+      hy:-9.1*r*(13*cos(a)-5*cos(2*a)-2*cos(3*a)-cos(4*a))-14};
+  });
+  function heartFlight(c,t){
+    const f=S.spread,h=S.heart;
+    if(f<=0)return;
+    const veil=ease(f*1.8);
+    const {W,H,dx,dy,background}=viewport;
+    c.save();
+    c.globalAlpha=veil;
+    c.drawImage(background,-dx,-dy,W,H);
+    c.fillStyle='rgba(2,6,21,'+(.74*h)+')';
+    c.fillRect(-dx,-dy,W,H);
+    const a=S.rotation+f*.72,cs=cos(a),sn=sin(a);
+    const tilt=.35*sin(t*1.96),ch=cos(tilt),sh=sin(tilt),pulse=1+.027*sin(t*4);
+    const intensity=ease(f*3);
+    c.globalAlpha=intensity;
+    c.globalCompositeOperation='lighter';
+    const count=floor(sparks.length*(.65+.35*S.quality));
+    for(let i=0;i<count;i++){
+      const p=sparks[i],k=f*(1-.18*p.seed);
+      const u=lerp(p.x,p.sx,k),v=lerp(p.z,p.sz,k);
+      const z=lerp(v*cs-u*sn,p.hz*ch-p.hx*sh,h),scale=1050/(1050-z);
+      const x=195+lerp(u*cs+v*sn,(p.hx*ch+p.hz*sh)*pulse,h)*scale;
+      const y=326+(lerp(lerp(p.y,p.sy,k),p.hy*pulse,h)+z*.095)*scale;
+      const r=(1.1+1.6*p.seed)*scale;
+      if(i%6===0){
+        stamp(c,'heart-spark',48,48,p=>{
+          shine(p,24,24,24);sparkle(p,24,24,6);
+        },x-9*r,y-9*r,18*r,18*r,1);
+      }else{
+        c.fillStyle=p.seed>.53?'#ffe7ac':'#ffac51';
+        c.fillRect(x,y,r,r);
+      }
+    }
+    c.restore();
+  }
   function paintFrame(){
+    const finale=S.step==='finale';
     const rest=S.step==='tree'&&S.zoom===1&&S.rotation===S.turn&&
       S.spread===0&&S.t>=S.swingUntil;
     const intro=S.step==='wrapped'||S.step==='unwrapping';
-    if(!rest&&!intro){
+    if(!rest&&!intro&&!finale){
       still=null;
       render(ink,viewport);
       return;
@@ -1425,7 +1467,7 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
         const {dx,dy,W,H,background}=viewport;
         ctx.drawImage(background,-dx,-dy,W,H);
         drawSurroundings(ctx,t,1);
-        const projection={...S,hits:[]};
+        const projection={...S,spread:0,heart:0,hits:[]};
         if(intro)S.treeTime=2.8;
         preparing={projection,pass:treePass(ctx,projection,reduced?1:S.treeTime,1,1,false,intro)};
       }
@@ -1448,22 +1490,27 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
     setStage(ink,viewport);
     S.hits.length=0;
     S.hits.push(...still.hits);
+    if(finale)heartFlight(ink,t);
     atmosphere(ink,t,viewport);
+    const opacity=finale?1-ease(S.spread*2.1):1;
+    if(opacity>0){
     ink.save();
     ink.globalCompositeOperation='lighter';
     for(const {x,y,r,phase} of still.lights){
       const intensity=.5+.5*sin(t*2.5+phase);
-      ink.globalAlpha=min(1,.62*intensity**3+S.flash*.52);
+      ink.globalAlpha=opacity*min(1,.62*intensity**3+S.flash*.52);
       if(ink.globalAlpha<.035)continue;
       shine(ink,x,y,r*12);
       if(intensity>.92)sparkle(ink,x,y,r*2.1,'#fffce0',1.35);
     }
-    ink.globalAlpha=.34+.16*sin(t*2.7);
+    ink.globalAlpha=opacity*(.34+.16*sin(t*2.7));
     shine(ink,195,S.top,74);
     ink.restore();
-    ornaments(ink,S,t,1);
-    sceneBase(ink,S,t,1);
-    seasonalEffects(ink,t,S,1);
+    ornaments(ink,S,t,opacity);
+    sceneBase(ink,S,t,opacity);
+    seasonalEffects(ink,t,S,opacity);
+    }
+    if(finale&&S.heart>0)heartText(ink,S.heart);
     effects(ink,S);
   }
   function render(c,view,wallpaper=false){
@@ -1526,9 +1573,15 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
       }
       c.restore();
     }
-    if(scene.heart>.72){
+    if(wallpaper)signature(c,view.W-view.dx-89,56-view.dy,138);
+    else effects(c,S);
+  }
+  function heartText(c,heart){
+    c.save();
+    c.globalAlpha=ease((heart-.72)/.28);
+    stamp(c,'greeting',390,310,c=>{
       c.save();
-      c.globalAlpha=ease((scene.heart-.72)/.28);
+      c.translate(0,-270);
       c.textAlign='center';c.fillStyle='#ffe9bb';
       c.shadowBlur=9;c.shadowColor='#fdb75888';
       c.font='22px "STKaiti","KaiTi",serif';
@@ -1539,9 +1592,8 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
       c.fillText('愿你永远有数不清的小快乐',195,510);
       c.font='italic 19px Georgia,serif';c.fillText('Merry Christmas ♡',195,543);
       c.restore();
-    }
-    if(wallpaper)signature(c,view.W-view.dx-89,56-view.dy,138);
-    else effects(c,S);
+    },0,270,390,310,2);
+    c.restore();
   }
   const wishes=[
     '愿你一觉醒来就有好心情','小小的烦恼，都化成雪啦','愿你想见的人常在身边',
@@ -1892,6 +1944,8 @@ dialog::backdrop{background:#040a1bcc;backdrop-filter:blur(8px)}
     if(!still&&!preparing)S.treeTime+=dt;
     paintFrame();
   }
+  // Rasterize the letter once before animation starts, including the fallback fonts.
+  heartText(ink,0);
   screen.style.cursor='pointer';
   frame(performance.now());
 })();
